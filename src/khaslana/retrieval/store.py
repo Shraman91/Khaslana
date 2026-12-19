@@ -3,12 +3,27 @@
 from __future__ import annotations
 
 import json
+import logging
 import math
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any
 
 from khaslana.retrieval.models import Chunk, SearchResult
+
+logger = logging.getLogger(__name__)
+_CHROMA_WARNED: bool = False
+
+
+def _warn_chroma_once() -> None:
+    """Warn once when falling back from ChromaDB to local JSON-backed vector storage."""
+    global _CHROMA_WARNED
+    if not _CHROMA_WARNED:
+        logger.warning(
+            "ChromaDB is not installed; falling back to local JSON-backed MemoryVectorStore. "
+            'Install ChromaDB with: pip install "khaslana[embeddings]"'
+        )
+        _CHROMA_WARNED = True
 
 
 class VectorStore(ABC):
@@ -46,16 +61,47 @@ class VectorStore(ABC):
 
 
 class MemoryVectorStore(VectorStore):
-    """In-memory vector store using cosine similarity (for fast testing & fallbacks)."""
+    """In-memory vector store using cosine similarity, with optional JSON file persistence."""
 
-    def __init__(self) -> None:
+    def __init__(self, persist_path: Path | str | None = None) -> None:
         self._chunks: dict[str, Chunk] = {}
         self._embeddings: dict[str, list[float]] = {}
+        self.persist_path: Path | None = Path(persist_path) if persist_path is not None else None
+        if self.persist_path is not None:
+            self.persist_path.parent.mkdir(parents=True, exist_ok=True)
+            self._load()
+
+    def _load(self) -> None:
+        """Load persisted chunks and embeddings from disk if present."""
+        if self.persist_path is None or not self.persist_path.is_file():
+            return
+        try:
+            raw = json.loads(self.persist_path.read_text(encoding="utf-8"))
+            for item in raw.get("chunks", []):
+                chunk = Chunk.model_validate(item)
+                self._chunks[chunk.id] = chunk
+            for c_id, emb in raw.get("embeddings", {}).items():
+                if isinstance(emb, list):
+                    self._embeddings[c_id] = [float(x) for x in emb]
+        except Exception as exc:
+            logger.warning("Could not load persisted vector store %s: %s", self.persist_path, exc)
+
+    def _save(self) -> None:
+        """Persist chunks and embeddings to JSON if persist_path is configured."""
+        if self.persist_path is None:
+            return
+        self.persist_path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "chunks": [c.model_dump() for c in self._chunks.values()],
+            "embeddings": self._embeddings,
+        }
+        self.persist_path.write_text(json.dumps(payload), encoding="utf-8")
 
     def add_chunks(self, chunks: list[Chunk], embeddings: list[list[float]]) -> None:
         for chunk, emb in zip(chunks, embeddings, strict=False):
             self._chunks[chunk.id] = chunk
             self._embeddings[chunk.id] = emb
+        self._save()
 
     def _cosine_similarity(self, v1: list[float], v2: list[float]) -> float:
         if not v1 or not v2 or len(v1) != len(v2):
@@ -96,6 +142,8 @@ class MemoryVectorStore(VectorStore):
         for c_id in to_del:
             self._chunks.pop(c_id, None)
             self._embeddings.pop(c_id, None)
+        if to_del:
+            self._save()
 
     def get_all_chunks(self) -> list[Chunk]:
         return list(self._chunks.values())
@@ -106,6 +154,7 @@ class MemoryVectorStore(VectorStore):
     def clear(self) -> None:
         self._chunks = {}
         self._embeddings = {}
+        self._save()
 
 
 class ChromaVectorStore(VectorStore):
@@ -264,3 +313,31 @@ class ChromaVectorStore(VectorStore):
             name=self.collection_name,
             metadata={"hnsw:space": "cosine"},
         )
+
+
+def get_vector_store(
+    persist_dir: Path | str,
+    memory: bool = False,
+    collection_name: str = "khaslana_code",
+) -> VectorStore:
+    """Return ChromaVectorStore when installed, else fall back to persistent MemoryVectorStore."""
+    if memory:
+        return MemoryVectorStore()
+
+    persist_path = Path(persist_dir)
+    memory_file = persist_path / "memory_store.json"
+    # Continue using JSON fallback store if already initialized without Chroma DB
+    if memory_file.is_file() and not (persist_path / "chroma.sqlite3").exists():
+        return MemoryVectorStore(persist_path=memory_file)
+
+    try:
+        return ChromaVectorStore(persist_path, collection_name=collection_name)
+    except Exception as exc:
+        from khaslana.core.errors import KhaslanaError
+
+        if isinstance(exc, ImportError) or (
+            isinstance(exc, KhaslanaError) and "not installed" in exc.message.lower()
+        ):
+            _warn_chroma_once()
+            return MemoryVectorStore(persist_path=memory_file)
+        raise

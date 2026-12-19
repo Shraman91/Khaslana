@@ -17,7 +17,7 @@ from khaslana.intelligence.symbols import SymbolTable
 from khaslana.retrieval.chunker import CodeChunker
 from khaslana.retrieval.embeddings import get_embedding_provider
 from khaslana.retrieval.models import IncrementalSummary
-from khaslana.retrieval.store import ChromaVectorStore, MemoryVectorStore
+from khaslana.retrieval.store import get_vector_store
 from khaslana.retrieval.watcher import DaemonManager, IncrementalUpdater, RepoWatcher
 
 console = Console()
@@ -104,7 +104,7 @@ def watch_cmd(
     setup_logging(level="DEBUG" if config.debug else config.log_level, debug=config.debug)
 
     persist_dir = root / config.retrieval.store_dir
-    store = MemoryVectorStore() if memory else ChromaVectorStore(persist_dir)
+    store = get_vector_store(persist_dir, memory=memory)
     sym_db = root / ".khaslana" / "symbols.db"
     sym_table = SymbolTable(":memory:") if memory else SymbolTable(sym_db)
     embedder = get_embedding_provider(config)

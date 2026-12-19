@@ -46,7 +46,7 @@ from khaslana.retrieval.chunker import CodeChunker
 from khaslana.retrieval.embeddings import get_embedding_provider
 from khaslana.retrieval.indexer import Indexer
 from khaslana.retrieval.pipeline import RetrievalPipeline
-from khaslana.retrieval.store import ChromaVectorStore, MemoryVectorStore
+from khaslana.retrieval.store import get_vector_store
 from khaslana.retrieval.watcher import IncrementalUpdater
 from khaslana.sandbox.docker_runner import DockerRunner, LocalProcessRunner, SandboxRunner
 from khaslana.sandbox.fix_loop import SelfCorrectingLoop
@@ -101,7 +101,7 @@ def index_cmd(
 
     try:
         persist_dir = path.resolve() / config.retrieval.store_dir
-        store: Any = MemoryVectorStore() if memory else ChromaVectorStore(persist_dir)
+        store = get_vector_store(persist_dir, memory=memory)
 
         sym_db_path = path.resolve() / ".khaslana" / "symbols.db"
         sym_table = SymbolTable(":memory:") if memory else SymbolTable(sym_db_path)
@@ -197,7 +197,7 @@ def ask(
 
         try:
             if not skip_rag and persist_dir.is_dir() and embedder is not None:
-                store = ChromaVectorStore(persist_dir)
+                store = get_vector_store(persist_dir)
                 sym_db = cwd / ".khaslana" / "symbols.db"
                 sym_table = SymbolTable(sym_db) if sym_db.is_file() else None
                 chunker = CodeChunker(
@@ -530,7 +530,7 @@ def search_cmd(
         raise typer.Exit(code=1)
 
     try:
-        store = ChromaVectorStore(persist_dir)
+        store = get_vector_store(persist_dir)
         embedder = get_embedding_provider(config)
         pipeline = RetrievalPipeline(store, embedder)
 

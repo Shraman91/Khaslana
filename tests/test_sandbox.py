@@ -1,7 +1,8 @@
 """Unit and integration tests for Sandbox execution and self-correcting fix loop."""
 
+import sys
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import pytest
 from typer.testing import CliRunner
@@ -89,11 +90,15 @@ def test_docker_runner_unavailable() -> None:
     """Test DockerRunner raises SandboxUnavailableError with actionable hint when ping fails."""
     mock_client = MagicMock()
     mock_client.ping.side_effect = Exception("Connection refused on npipe:////./pipe/docker_engine")
-    runner = DockerRunner(client=mock_client)
-    runner._client = None
+    mock_docker_module = MagicMock()
+    mock_docker_module.from_env.return_value = mock_client
 
-    with pytest.raises(SandboxUnavailableError) as exc_info:
-        # Force fresh client retrieval
+    runner = DockerRunner()
+
+    with (
+        patch.dict(sys.modules, {"docker": mock_docker_module}),
+        pytest.raises(SandboxUnavailableError) as exc_info,
+    ):
         runner._get_client()
 
     assert "Docker is not available" in str(exc_info.value)

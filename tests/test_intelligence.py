@@ -262,3 +262,21 @@ def test_where_used_and_graph_cli(tmp_path: Path) -> None:
     )
     assert res_dot.exit_code == 0
     assert "digraph" in res_dot.output
+
+
+def test_index_and_where_used_without_chromadb(tmp_path: Path) -> None:
+    """Indexing and symbol queries must work in base installs without chromadb."""
+    import shutil
+    import sys
+    from unittest.mock import patch
+
+    sample_copy = tmp_path / "sample_repo_no_chroma"
+    shutil.copytree(SAMPLE_REPO_PATH, sample_copy)
+
+    with patch.dict(sys.modules, {"chromadb": None, "chromadb.config": None}):
+        res_index = runner.invoke(app, ["index", str(sample_copy)])
+        assert res_index.exit_code == 0
+
+    res_where = runner.invoke(app, ["where-used", "authenticate_user", "--path", str(sample_copy)])
+    assert res_where.exit_code == 0
+    assert "Definitions" in res_where.output or "References" in res_where.output

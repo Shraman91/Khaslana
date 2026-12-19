@@ -1,13 +1,15 @@
 """Unit tests for retrieval and RAG components (Phase 1)."""
 
 import math
+import sys
 from pathlib import Path
+from unittest.mock import patch
 
 from khaslana.retrieval.chunker import CodeChunker
 from khaslana.retrieval.embeddings import FastHashEmbedding
 from khaslana.retrieval.indexer import Indexer
 from khaslana.retrieval.pipeline import RetrievalPipeline
-from khaslana.retrieval.store import ChromaVectorStore, MemoryVectorStore
+from khaslana.retrieval.store import MemoryVectorStore, get_vector_store
 
 
 def test_chunker_line_window() -> None:
@@ -128,8 +130,8 @@ def test_sample_repo_indexing(tmp_path: Path) -> None:
     sample_repo_path = Path(__file__).parent / "fixtures" / "sample_repo"
     assert sample_repo_path.is_dir()
 
-    chroma_dir = tmp_path / "chroma_test"
-    store = ChromaVectorStore(chroma_dir)
+    store_dir = tmp_path / "index_test"
+    store = get_vector_store(store_dir)
     embedder = FastHashEmbedding(dim=64)
     indexer = Indexer(store, embedder)
 
@@ -144,3 +146,38 @@ def test_sample_repo_indexing(tmp_path: Path) -> None:
     # Ensure auth.py chunks are discovered
     files_retrieved = {r.chunk.file for r in results}
     assert any("auth.py" in f for f in files_retrieved)
+
+
+def test_memory_store_json_persistence(tmp_path: Path) -> None:
+    """Test MemoryVectorStore saves to JSON and reloads cleanly across instances."""
+    chunker = CodeChunker()
+    chunks = chunker.chunk_file("auth.py", "def verify_token():\n    return True\n", "python", 0.0)
+    embedder = FastHashEmbedding(dim=16)
+    embeddings = embedder.encode([c.text for c in chunks])
+
+    persist_file = tmp_path / "index" / "memory_store.json"
+    store1 = MemoryVectorStore(persist_path=persist_file)
+    store1.add_chunks(chunks, embeddings)
+    assert persist_file.is_file()
+    assert store1.count() == len(chunks)
+
+    # Reload in a separate instance
+    store2 = MemoryVectorStore(persist_path=persist_file)
+    assert store2.count() == len(chunks)
+    res = store2.search(embedder.encode_query("verify token"), top_k=1)
+    assert len(res) == 1
+    assert "verify_token" in res[0].chunk.text
+
+    # Test delete_file persistence
+    store2.delete_file("auth.py")
+    store3 = MemoryVectorStore(persist_path=persist_file)
+    assert store3.count() == 0
+
+
+def test_get_vector_store_fallback_without_chromadb(tmp_path: Path) -> None:
+    """Fall back to persistent MemoryVectorStore when chromadb is not installed."""
+    with patch.dict(sys.modules, {"chromadb": None, "chromadb.config": None}):
+        store_dir = tmp_path / "fallback_idx"
+        store = get_vector_store(store_dir)
+        assert isinstance(store, MemoryVectorStore)
+        assert store.persist_path == store_dir / "memory_store.json"

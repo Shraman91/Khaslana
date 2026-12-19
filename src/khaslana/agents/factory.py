@@ -12,7 +12,7 @@ from khaslana.plugins.loader import PluginLoader
 from khaslana.retrieval.bm25 import BM25Index
 from khaslana.retrieval.embeddings import get_embedding_provider
 from khaslana.retrieval.pipeline import RetrievalPipeline
-from khaslana.retrieval.store import ChromaVectorStore
+from khaslana.retrieval.store import get_vector_store
 from khaslana.tools.base import ToolRegistry
 from khaslana.tools.core import (
     FindSymbolTool,
@@ -63,7 +63,7 @@ def create_agent_tool_registry(
         persist_dir = root / config.retrieval.store_dir
         if persist_dir.is_dir():
             try:
-                store = ChromaVectorStore(persist_dir)
+                store = get_vector_store(persist_dir)
                 embedder = get_embedding_provider(config)
                 # Build or load BM25 index from chunks in store
                 all_chunks = store.get_all_chunks()
